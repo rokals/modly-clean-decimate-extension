@@ -1,0 +1,45 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import trimesh
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import processor  # noqa: E402
+
+
+def run(tmp_path, source, **params):
+    request = {"input": {"filePath": str(source)}, "params": params, "workspaceDir": str(tmp_path)}
+    result = subprocess.run([sys.executable, str(ROOT / "processor.py")], input=json.dumps(request) + "\n",
+                            capture_output=True, text=True, timeout=300)
+    return [json.loads(line) for line in result.stdout.splitlines()]
+
+
+def test_mixed_directions_reach_the_target_and_are_fixed(tmp_path):
+    ball = trimesh.creation.icosphere(subdivisions=6)
+    faces = ball.faces.copy()
+    flipped = np.random.default_rng(0).random(len(faces)) < 0.5
+    faces[flipped] = faces[flipped][:, ::-1]
+    speck = trimesh.creation.icosphere(subdivisions=1, radius=0.002)
+    speck.apply_translation((1.2, 0, 0))
+    mixed = trimesh.util.concatenate([trimesh.Trimesh(ball.vertices, faces, process=False), speck])
+    path = tmp_path / "é.glb"
+    mixed.export(path)
+    assert processor.mixed_edges(processor.load(path)) > 0.4
+    messages = run(tmp_path, path, target_faces=2000)
+    assert messages[-1]["type"] == "done", messages[-1]
+    out = trimesh.load(messages[-1]["result"]["filePath"], force="mesh")
+    assert abs(len(out.faces) - 2000) < 50
+    assert out.is_winding_consistent and abs(out.volume / ball.volume - 1) < 0.02
+    assert out.bounds[1][0] < 1.05  # the speck is gone
+
+
+def test_small_mesh_and_missing_file(tmp_path):
+    path = tmp_path / "box.glb"
+    trimesh.creation.box().export(path)
+    out = trimesh.load(run(tmp_path, path)[-1]["result"]["filePath"], force="mesh")
+    assert len(out.faces) == 12 and abs(out.volume - 1) < 1e-6
+    assert "Connect a mesh" in run(tmp_path, tmp_path / "none.glb")[-1]["message"]

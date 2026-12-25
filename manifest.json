@@ -1,0 +1,49 @@
+{
+  "id": "clean-decimate",
+  "name": "Clean Decimate",
+  "type": "process",
+  "entry": "processor.py",
+  "version": "0.1.0",
+  "author": "rokals",
+  "description": "Reduces a dense AI mesh to the triangle count you ask for, even when its faces point in mixed directions (TRELLIS.2). Place it between Generate Mesh and Texture Mesh. Runs on the CPU.",
+  "tags": ["mesh-to-mesh", "decimate"],
+  "nodes": [
+    {
+      "id": "decimate",
+      "name": "Clean Decimate",
+      "input": "mesh",
+      "output": "mesh",
+      "params_schema": [
+        {
+          "id": "target_faces",
+          "label": "Target Triangles",
+          "type": "int",
+          "default": 50000,
+          "min": 500,
+          "max": 2000000,
+          "tooltip": "Triangle count of the result. 50000 to 100000 for a character, 5000 to 20000 for a prop."
+        },
+        {
+          "id": "min_piece",
+          "label": "Remove Floating Bits (%)",
+          "type": "float",
+          "default": 1.0,
+          "min": 0,
+          "max": 10,
+          "tooltip": "Removes loose pieces smaller than this share of the model's size. 0 keeps everything."
+        },
+        {
+          "id": "fix_normals",
+          "label": "Fix Face Direction",
+          "type": "select",
+          "default": "yes",
+          "options": [
+            { "value": "yes", "label": "Yes (recommended)" },
+            { "value": "no", "label": "No" }
+          ],
+          "tooltip": "Turns every face outwards, so that Unreal and Blender do not show holes."
+        }
+      ]
+    }
+  ]
+}
