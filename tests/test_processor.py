@@ -60,3 +60,19 @@ def test_rebuild_closes_holes_and_drops_inner_walls(tmp_path):
     out = trimesh.load(messages[-1]["result"]["filePath"], force="mesh")
     assert out.is_watertight and out.is_winding_consistent and out.body_count == 1
     assert abs(out.volume / ball.volume - 1) < 0.02
+
+
+def test_rebuild_keeps_narrow_gaps_open():
+    """A slot too narrow for the hole plugging is not a hole: it must stay open."""
+    from rebuild import rebuild
+
+    left = trimesh.creation.box((1, 1, 1))
+    left.apply_translation((-0.52, 0, 0))
+    right = trimesh.creation.box((1, 1, 1))
+    right.apply_translation((0.52, 0, 0))
+    bridge = trimesh.creation.box((0.5, 0.5, 0.2))
+    bridge.apply_translation((0, 0, -0.55))
+    pair = trimesh.util.concatenate([left, right, bridge])
+    out = rebuild(np.asarray(pair.vertices), np.asarray(pair.faces), resolution=150, seal=3)
+    assert out.is_watertight
+    assert not out.contains([[0, 0, 0.2], [0, 0.4, 0], [0, 0, 0.45]]).any()

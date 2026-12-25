@@ -9,8 +9,8 @@ TRELLIS.2 meshes can come out with neighbouring faces pointing in opposite direc
 direction locks those areas and crushes everything else to reach its target. This node does not depend on it, and turns
 the faces outwards.
 
-The surface can also be full of small holes, with a second wall inside. Since 0.2.0 the node first rebuilds one closed
-skin, then decimates it.
+The surface can also be full of small holes, with a second wall inside. The node first rebuilds one closed
+skin, then decimates it. Narrow gaps that lead nowhere inside (lips, strands of hair) stay open.
 
 ## Install
 
@@ -31,7 +31,7 @@ Modly > Models > *Install from GitHub*, with this repository's URL.
 
 ## Limits
 
-Very dense meshes need a lot of RAM: use Remesh Resolution 512 in *Generate Mesh*. Large flat faces keep the small waves
+A mesh of 7.5 million triangles needs about 6 GB of RAM and two minutes. Large flat faces keep the small waves
 of the AI mesh, so furniture is better served by a real low-poly remesher.
 
 ## Tests

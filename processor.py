@@ -79,9 +79,11 @@ def decimate(mesh: trimesh.Trimesh, target: int, fix_normals: bool, oriented: bo
     meshes = pymeshlab.MeshSet()
     meshes.add_mesh(pymeshlab.Mesh(mesh.vertices, mesh.faces))
     if len(mesh.faces) > target:
+        if oriented:  # evens out the small steps of the rebuilt skin, which would attract triangles
+            meshes.apply_coord_taubin_smoothing(stepsmoothnum=3)
         meshes.meshing_decimation_quadric_edge_collapse(
-            targetfacenum=target, qualitythr=0.5, preservenormal=oriented, preservetopology=False,
-            optimalplacement=True, planarquadric=True, autoclean=True)
+            targetfacenum=target, qualitythr=0.3, preservenormal=oriented, preservetopology=False,
+            optimalplacement=True, planarquadric=not oriented, autoclean=True)
     else:
         log("The mesh is already below the target: only cleaned")
     if fix_normals:
@@ -105,7 +107,9 @@ def main():
         if detail != "no":
             from rebuild import rebuild
             progress(10, "Rebuilding the surface…")
-            mesh = rebuild(np.asarray(mesh.vertices), np.asarray(mesh.faces), resolution=int(detail),
+            points, faces = np.array(mesh.vertices), np.array(mesh.faces)
+            del mesh
+            mesh = rebuild(points, faces, resolution=int(detail),
                            seal=int(params.get("seal", 3)),
                            progress=lambda share: progress(round(10 + 45 * share), "Rebuilding the surface…"))
             log(f"Surface rebuilt without holes: {len(mesh.faces)} triangles")
