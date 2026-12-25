@@ -12,8 +12,9 @@ def main():
     python = ext_dir / "venv" / ("Scripts/python.exe" if platform.system() == "Windows" else "bin/python")
     if not python.is_file():
         subprocess.run([info.get("python_exe") or sys.executable, "-m", "venv", str(ext_dir / "venv")], check=True)
-    subprocess.run([str(python), "-m", "pip", "install", "numpy", "scipy", "trimesh", "pymeshlab"], check=True)
-    subprocess.run([str(python), "-c", "import pymeshlab, trimesh, scipy; print('Clean Decimate is ready')"], check=True)
+    subprocess.run([str(python), "-m", "pip", "install", "numpy", "scipy", "trimesh", "pymeshlab",
+                    "scikit-image"], check=True)
+    subprocess.run([str(python), "-c", "import pymeshlab, trimesh, scipy, skimage; print('Clean Decimate is ready')"], check=True)
 
 
 if __name__ == "__main__":

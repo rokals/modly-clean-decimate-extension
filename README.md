@@ -7,7 +7,10 @@ you ask for, using MeshLab's quadric edge collapse. It runs on the CPU: no GPU, 
 
 TRELLIS.2 meshes can come out with neighbouring faces pointing in opposite directions. A simplifier that relies on face
 direction locks those areas and crushes everything else to reach its target. This node does not depend on it, and turns
-the faces outwards at the end.
+the faces outwards.
+
+The surface can also be full of small holes, with a second wall inside. Since 0.2.0 the node first rebuilds one closed
+skin, then decimates it.
 
 ## Install
 
@@ -21,8 +24,10 @@ Modly > Models > *Install from GitHub*, with this repository's URL.
 | Setting | |
 |---|---|
 | Target Triangles | 50000 to 100000 for a character, 5000 to 20000 for a prop. |
+| Rebuild Surface | Remakes one closed skin: no holes, no inner walls, no reversed faces. |
+| Hole Size | Raise it if holes remain. Too high, it fills real gaps. |
 | Remove Floating Bits (%) | Removes loose pieces smaller than this share of the model's size. |
-| Fix Face Direction | Turns every face outwards. |
+| Fix Face Direction | Only used when Rebuild Surface is off. |
 
 ## Limits
 

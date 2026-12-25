@@ -75,12 +75,12 @@ def drop_small_pieces(mesh: trimesh.Trimesh, percent: float) -> trimesh.Trimesh:
     return mesh
 
 
-def decimate(mesh: trimesh.Trimesh, target: int, fix_normals: bool) -> trimesh.Trimesh:
+def decimate(mesh: trimesh.Trimesh, target: int, fix_normals: bool, oriented: bool = False) -> trimesh.Trimesh:
     meshes = pymeshlab.MeshSet()
     meshes.add_mesh(pymeshlab.Mesh(mesh.vertices, mesh.faces))
     if len(mesh.faces) > target:
         meshes.meshing_decimation_quadric_edge_collapse(
-            targetfacenum=target, qualitythr=0.5, preservenormal=False, preservetopology=False,
+            targetfacenum=target, qualitythr=0.5, preservenormal=oriented, preservetopology=False,
             optimalplacement=True, planarquadric=True, autoclean=True)
     else:
         log("The mesh is already below the target: only cleaned")
@@ -101,10 +101,20 @@ def main():
         progress(5, "Loading mesh…")
         mesh = load(Path(source))
         log(f"Input: {len(mesh.faces)} triangles, {mixed_edges(mesh):.0%} of the edges join faces in opposite directions")
-        progress(20, "Removing floating bits…")
+        detail = params.get("rebuild", "512")
+        if detail != "no":
+            from rebuild import rebuild
+            progress(10, "Rebuilding the surface…")
+            mesh = rebuild(np.asarray(mesh.vertices), np.asarray(mesh.faces), resolution=int(detail),
+                           seal=int(params.get("seal", 3)),
+                           progress=lambda share: progress(round(10 + 45 * share), "Rebuilding the surface…"))
+            log(f"Surface rebuilt without holes: {len(mesh.faces)} triangles")
+        progress(56, "Removing floating bits…")
         mesh = drop_small_pieces(mesh, float(params.get("min_piece", 1.0)))
-        progress(30, "Decimating…")
-        mesh = decimate(mesh, int(params.get("target_faces", 50000)), params.get("fix_normals", "yes") != "no")
+        progress(60, "Decimating…")
+        # A rebuilt surface already points outwards.
+        mesh = decimate(mesh, int(params.get("target_faces", 50000)),
+                        detail == "no" and params.get("fix_normals", "yes") != "no", oriented=detail != "no")
         folder = Path(data.get("workspaceDir") or os.environ["WORKSPACE_DIR"]) / "Workflows"
         folder.mkdir(parents=True, exist_ok=True)
         output = folder / f"clean-decimate-{int(time.time() * 1000)}.glb"
@@ -113,7 +123,7 @@ def main():
         progress(100, "Done")
         emit({"type": "done", "result": {"filePath": str(output)}})
     except MemoryError:
-        emit({"type": "error", "message": "Not enough RAM: generate the mesh with Remesh Resolution 512."})
+        emit({"type": "error", "message": "Not enough RAM: lower Rebuild Surface, or generate the mesh with Remesh Resolution 512."})
     except Exception as error:
         emit({"type": "error", "message": str(error)})
 

@@ -3,10 +3,13 @@
   "name": "Clean Decimate",
   "type": "process",
   "entry": "processor.py",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "rokals",
-  "description": "Reduces a dense AI mesh to the triangle count you ask for, even when its faces point in mixed directions (TRELLIS.2). Place it between Generate Mesh and Texture Mesh. Runs on the CPU.",
-  "tags": ["mesh-to-mesh", "decimate"],
+  "description": "Repairs and reduces a dense AI mesh: closes the holes, turns the faces outwards, then decimates to the triangle count you ask for. Made for TRELLIS.2. Place it between Generate Mesh and Texture Mesh. Runs on the CPU.",
+  "tags": [
+    "mesh-to-mesh",
+    "decimate"
+  ],
   "nodes": [
     {
       "id": "decimate",
@@ -24,6 +27,36 @@
           "tooltip": "Triangle count of the result. 50000 to 100000 for a character, 5000 to 20000 for a prop."
         },
         {
+          "id": "rebuild",
+          "label": "Rebuild Surface",
+          "type": "select",
+          "default": "512",
+          "options": [
+            {
+              "value": "512",
+              "label": "Yes (recommended)"
+            },
+            {
+              "value": "768",
+              "label": "Yes, finer (slower, more RAM)"
+            },
+            {
+              "value": "no",
+              "label": "No"
+            }
+          ],
+          "tooltip": "Remakes one closed skin: no holes, no inner walls, no reversed faces."
+        },
+        {
+          "id": "seal",
+          "label": "Hole Size",
+          "type": "int",
+          "default": 3,
+          "min": 1,
+          "max": 10,
+          "tooltip": "Raise it if holes remain. Too high, it fills real gaps, such as between fingers."
+        },
+        {
           "id": "min_piece",
           "label": "Remove Floating Bits (%)",
           "type": "float",
@@ -38,10 +71,16 @@
           "type": "select",
           "default": "yes",
           "options": [
-            { "value": "yes", "label": "Yes (recommended)" },
-            { "value": "no", "label": "No" }
+            {
+              "value": "yes",
+              "label": "Yes (recommended)"
+            },
+            {
+              "value": "no",
+              "label": "No"
+            }
           ],
-          "tooltip": "Turns every face outwards, so that Unreal and Blender do not show holes."
+          "tooltip": "Only used when Rebuild Surface is off."
         }
       ]
     }

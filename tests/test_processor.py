@@ -29,7 +29,7 @@ def test_mixed_directions_reach_the_target_and_are_fixed(tmp_path):
     path = tmp_path / "é.glb"
     mixed.export(path)
     assert processor.mixed_edges(processor.load(path)) > 0.4
-    messages = run(tmp_path, path, target_faces=2000)
+    messages = run(tmp_path, path, target_faces=2000, rebuild="no")
     assert messages[-1]["type"] == "done", messages[-1]
     out = trimesh.load(messages[-1]["result"]["filePath"], force="mesh")
     assert abs(len(out.faces) - 2000) < 50
@@ -40,6 +40,23 @@ def test_mixed_directions_reach_the_target_and_are_fixed(tmp_path):
 def test_small_mesh_and_missing_file(tmp_path):
     path = tmp_path / "box.glb"
     trimesh.creation.box().export(path)
-    out = trimesh.load(run(tmp_path, path)[-1]["result"]["filePath"], force="mesh")
+    out = trimesh.load(run(tmp_path, path, rebuild="no")[-1]["result"]["filePath"], force="mesh")
     assert len(out.faces) == 12 and abs(out.volume - 1) < 1e-6
     assert "Connect a mesh" in run(tmp_path, tmp_path / "none.glb")[-1]["message"]
+
+
+def test_rebuild_closes_holes_and_drops_inner_walls(tmp_path):
+    ball = trimesh.creation.icosphere(subdivisions=6)
+    rng = np.random.default_rng(1)
+    faces = ball.faces[rng.random(len(ball.faces)) > 0.03].copy()
+    flipped = rng.random(len(faces)) < 0.4
+    faces[flipped] = faces[flipped][:, ::-1]
+    inner = trimesh.creation.icosphere(subdivisions=4, radius=0.9)
+    broken = trimesh.util.concatenate([trimesh.Trimesh(ball.vertices, faces, process=False), inner])
+    path = tmp_path / "broken.glb"
+    broken.export(path)
+    messages = run(tmp_path, path, target_faces=3000)
+    assert messages[-1]["type"] == "done", messages[-1]
+    out = trimesh.load(messages[-1]["result"]["filePath"], force="mesh")
+    assert out.is_watertight and out.is_winding_consistent and out.body_count == 1
+    assert abs(out.volume / ball.volume - 1) < 0.02
