@@ -3,7 +3,7 @@
   "name": "Clean Decimate",
   "type": "process",
   "entry": "processor.py",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "author": "rokals",
   "description": "Repairs and reduces a dense AI mesh: closes the holes, turns the faces outwards, then decimates to the triangle count you ask for. Made for TRELLIS.2. Place it between Generate Mesh and Texture Mesh. Runs on the CPU.",
   "tags": [
@@ -51,7 +51,7 @@
           "id": "seal",
           "label": "Hole Size",
           "type": "int",
-          "default": 3,
+          "default": 4,
           "min": 1,
           "max": 10,
           "tooltip": "Raise it if holes remain. Too high, it fills real gaps, such as between fingers."

@@ -4,6 +4,9 @@ The mesh is wrapped at a small distance, seen from outside only, then the wrap i
 """
 import numpy as np
 from scipy import ndimage
+from scipy.sparse import coo_matrix, diags
+from scipy.sparse.csgraph import connected_components
+from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 from skimage.measure import marching_cubes
 from trimesh import Trimesh
@@ -11,6 +14,9 @@ from trimesh.remesh import subdivide_to_size
 from trimesh.triangles import closest_point
 
 CHUNK = 1_000_000
+HIDDEN_DEPTH, HIDDEN_SIZE = 3, 100  # coarse voxels
+HIDDEN_VIEWS = 4  # out of 98 directions
+MAX_RINGS = 8
 PASSAGE = 2.5  # coarse voxels
 HOLLOW_DEPTH, HOLLOW_SIZE = 0.2, 0.01  # shares of the longest side and of the bounding box
 PULL = 0.7  # the rest keeps thin sheets (hair, cloth) thick enough for their two sides not to cross
@@ -148,7 +154,78 @@ def find_outside(occupied, seal, hollow=None):
     return side == 1
 
 
-def rebuild(vertices, faces, resolution=512, seal=3, opening=0.25, progress=lambda share: None) -> Trimesh:
+def hidden_air(outside):
+    """Outside voxels that can hardly be seen, deep between strands of hair or folds of cloth. Works on a coarser grid."""
+    shape = [n + n % 2 for n in outside.shape]
+    padded = np.ones(shape, bool)
+    padded[tuple(slice(n) for n in outside.shape)] = outside
+    blocks = padded.reshape(shape[0] // 2, 2, shape[1] // 2, 2, shape[2] // 2, 2).sum(axis=(1, 3, 5), dtype=np.uint8)
+    air = np.pad(blocks >= 4, 2, constant_values=True)
+    del padded, blocks
+    seen = np.zeros(air.shape, np.uint8)
+    steps = [np.array(step) for step in np.ndindex(5, 5, 5)]
+    # Every direction made of steps of 0, 1 or 2 voxels, once each.
+    steps = [step - 2 for step in steps if np.gcd.reduce(step - 2) == 1]
+    for step in steps:
+        axis = int(np.abs(step).argmax())
+        # Light enters by one side and goes through the slices; it moves sideways by a whole voxel every one or two.
+        light_air, light_seen = np.moveaxis(air, axis, 0), np.moveaxis(seen, axis, 0)
+        side = [int(value) for number, value in enumerate(step) if number != axis]
+        pace, order = abs(int(step[axis])), range(len(light_air))
+        lit = np.ones(light_air.shape[1:], bool)
+        for number, level in enumerate(order if step[axis] > 0 else reversed(order), 1):
+            move = [value * number // pace - value * (number - 1) // pace for value in side]
+            if any(move):
+                moved = np.ones_like(lit)
+                source = tuple(slice(max(0, -m), n - max(0, m)) for m, n in zip(move, lit.shape))
+                target = tuple(slice(max(0, m), n - max(0, -m)) for m, n in zip(move, lit.shape))
+                moved[target] = lit[source]
+                lit = moved
+            lit = lit & light_air[level]
+            light_seen[level] += lit
+    seen = seen >= HIDDEN_VIEWS
+    # A shallow slit, such as a mouth, stays.
+    hidden = air & ~ndimage.binary_dilation(seen, iterations=HIDDEN_DEPTH)
+    labels, count = ndimage.label(hidden)
+    if count:
+        big = np.bincount(labels.ravel()) >= HIDDEN_SIZE
+        big[0] = False
+        hidden = ndimage.binary_dilation(big[labels], iterations=HIDDEN_DEPTH - 1) & air & ~seen
+    hidden = hidden[2:-2, 2:-2, 2:-2]
+    return hidden.repeat(2, 0).repeat(2, 1).repeat(2, 2)[tuple(slice(n) for n in outside.shape)] & outside
+
+
+def smooth_plugs(points, edges, plug):
+    """Rounds the skin over the plugged holes, as a continuation of what surrounds it, torn edges included."""
+    if not plug.any():
+        return points
+    count = len(points)
+    links = coo_matrix((np.ones(2 * len(edges)), (np.r_[edges[:, 0], edges[:, 1]], np.r_[edges[:, 1], edges[:, 0]])),
+                       (count, count)).tocsr()
+    inner = np.flatnonzero(plug)
+    pieces, labels = connected_components(links[inner][:, inner], directed=False)
+    size = np.bincount(labels)
+    # The wider the hole, the wider the band of torn edges that goes with it.
+    rings = np.zeros(count, np.int32)
+    rings[inner] = np.clip(np.sqrt(size[labels]) / 8, 1, MAX_RINGS).astype(int) + 1
+    for _ in range(MAX_RINGS):
+        spread = np.maximum.reduceat(rings[links.indices], links.indptr[:-1]) - 1
+        rings = np.maximum(rings, spread)
+    free = np.flatnonzero(rings > 0)
+    near = np.flatnonzero((links @ (links @ (rings > 0).astype(float))) > 0)
+    local = links[near][:, near]
+    laplace = diags(1 / np.maximum(np.asarray(local.sum(axis=1)).ravel(), 1)) @ local - diags(np.ones(len(near)))
+    rows = np.isin(near, np.flatnonzero((links @ (rings > 0).astype(float) + (rings > 0)) > 0))
+    laplace = laplace.tocsr()[rows]
+    moving = np.isin(near, free)
+    part, fixed = laplace[:, moving], laplace[:, ~moving]
+    result = points.copy()
+    result[near[moving]] = spsolve((part.T @ part + 1e-9 * diags(np.ones(part.shape[1]))).tocsc(),
+                                   -part.T @ (fixed @ points[near[~moving]]))
+    return result
+
+
+def rebuild(vertices, faces, resolution=512, seal=4, opening=0.25, progress=lambda share: None) -> Trimesh:
     """resolution: voxels along the longest side. seal: holes up to about twice this many voxels are closed.
     opening: widest hole closed when it leads into a hollow body, as a share of the longest side. 0 = leave them."""
     low, extent = vertices.min(0), np.ptp(vertices, axis=0)
@@ -168,6 +245,8 @@ def rebuild(vertices, faces, resolution=512, seal=3, opening=0.25, progress=lamb
     hollow = close_hollows(occupied, int(opening * resolution)) if opening else None
     outside = find_outside(occupied, seal, hollow)
     del hollow
+    if opening:
+        outside &= ~hidden_air(outside)
     progress(0.3)
 
     gap = 0.9 * voxel
@@ -210,6 +289,6 @@ def rebuild(vertices, faces, resolution=512, seal=3, opening=0.25, progress=lamb
                 total[:, axis] += np.bincount(a, move[b, axis], len(points))
             count += np.bincount(a, minlength=len(points))
         move = total / count[:, None]
-    mesh.vertices = points + move
+    mesh.vertices = smooth_plugs(points + move, edges, distance >= 1.6 * gap)
     progress(1.0)
     return mesh

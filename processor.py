@@ -110,7 +110,7 @@ def main():
             points, faces = np.array(mesh.vertices), np.array(mesh.faces)
             del mesh
             mesh = rebuild(points, faces, resolution=int(detail),
-                           seal=int(params.get("seal", 3)),
+                           seal=int(params.get("seal", 4)),
                            opening=0.25 if params.get("hollow", "yes") != "no" else 0,
                            progress=lambda share: progress(round(10 + 45 * share), "Rebuilding the surface…"))
             log(f"Surface rebuilt without holes: {len(mesh.faces)} triangles")
