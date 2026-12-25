@@ -76,3 +76,18 @@ def test_rebuild_keeps_narrow_gaps_open():
     out = rebuild(np.asarray(pair.vertices), np.asarray(pair.faces), resolution=150, seal=3)
     assert out.is_watertight
     assert not out.contains([[0, 0, 0.2], [0, 0.4, 0], [0, 0, 0.45]]).any()
+
+
+def test_rebuild_closes_hollow_body():
+    """A hollow ball with a wide hole becomes solid; the inside stays when asked."""
+    from rebuild import rebuild
+
+    outer, inner = trimesh.creation.icosphere(4), trimesh.creation.icosphere(4, radius=0.96)
+    inner.invert()
+    shell = trimesh.util.concatenate([outer, inner])
+    shell.update_faces(shell.triangles_center[:, 2] > -0.95)
+    points, faces = np.asarray(shell.vertices), np.asarray(shell.faces)
+    closed = rebuild(points, faces, resolution=128)
+    assert closed.is_watertight and closed.volume > 3.8
+    assert closed.vertices[:, 2].min() < -0.85  # closed at the opening, not further in
+    assert rebuild(points, faces, resolution=128, opening=0).volume < 1.5

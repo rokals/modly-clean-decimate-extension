@@ -11,6 +11,8 @@ from trimesh.remesh import subdivide_to_size
 from trimesh.triangles import closest_point
 
 CHUNK = 1_000_000
+PASSAGE = 2.5  # coarse voxels
+HOLLOW_DEPTH, HOLLOW_SIZE = 0.2, 0.01  # shares of the longest side and of the bounding box
 PULL = 0.7  # the rest keeps thin sheets (hair, cloth) thick enough for their two sides not to cross
 
 
@@ -41,18 +43,95 @@ def ball(radius):
     return (grid ** 2).sum(0) <= (radius + 0.3) ** 2
 
 
-def find_outside(occupied, seal):
+def steps_of(shape):
+    return [n * sign for n in (shape[1] * shape[2], shape[2], 1) for sign in (1, -1)]
+
+
+def find_hollow(occupied, radius, longest, smallest):
+    """Inside of a hollow body that opens outwards through a hole a ball of this radius cannot enter.
+
+    A dent or the space between two strands of hair is shallow, seen from where the ball can go. A hollow body is deep and big.
+    """
+    wall = ndimage.distance_transform_edt(~occupied)
+    labels, _ = ndimage.label(wall > radius)
+    wide, passable = wall > PASSAGE, (wall > 1).ravel()
+    del wall
+    reach = ndimage.distance_transform_edt(labels != labels[0, 0, 0]) <= radius
+    del labels
+    # Number of steps from the ball to each free voxel.
+    depth = np.where(occupied, -1, np.where(reach, 0, -2)).astype(np.int32)
+    del reach
+    flat, steps = depth.ravel(), steps_of(depth.shape)
+    front, level = np.flatnonzero((depth == 0) & ndimage.binary_dilation(depth == -2)), 0
+    while len(front):
+        level += 1
+        found = []
+        for step in steps:
+            target = front + step
+            target = target[flat[target] == -2]
+            flat[target] = level
+            found.append(target)
+        front = np.unique(np.concatenate(found))
+    # Narrow passages do not count, or the space under the hair would belong to the head through some tiny hole.
+    labels, count = ndimage.label((depth > radius) & wide)
+    if not count:
+        return np.zeros(occupied.shape, bool)
+    index = np.arange(1, count + 1)
+    deepest = ndimage.maximum(depth, labels, index)
+    size = np.bincount(labels.ravel(), minlength=count + 1)[1:]
+    hollow = np.isin(labels, index[(deepest >= longest * HOLLOW_DEPTH) & (size >= smallest)])
+    # Back to the opening, always getting closer to the ball, so that the dents around it stay out. The smallest
+    # holes are left to find_outside.
+    marked, front = hollow.ravel(), np.flatnonzero(hollow & (depth <= radius + 1))
+    while len(front):
+        found = []
+        for step in steps:
+            target = front + step
+            target = target[(flat[target] > 0) & (flat[target] < flat[front])
+                            & passable[target] & ~marked[target]]
+            marked[target] = True
+            found.append(target)
+        front = np.unique(np.concatenate(found))
+    return hollow
+
+
+def close_hollows(occupied, limit):
+    """Insides of hollow bodies, for openings up to limit voxels wide. Works on a grid twice as coarse."""
+    shape = [n + n % 2 for n in occupied.shape]
+    padded = np.zeros(shape, bool)
+    padded[tuple(slice(n) for n in occupied.shape)] = occupied
+    coarse = padded.reshape(shape[0] // 2, 2, shape[1] // 2, 2, shape[2] // 2, 2).any(axis=(1, 3, 5))
+    del padded
+    margin = limit // 4 + 3
+    coarse = np.pad(coarse, margin)
+    hollow = np.zeros(coarse.shape, bool)
+    longest, smallest = max(shape) / 2, np.prod(shape) / 8 * HOLLOW_SIZE
+    radius = 4
+    while radius <= limit // 4:
+        hollow |= find_hollow(coarse | hollow, radius, longest, smallest)
+        radius *= 2
+    inner = hollow[margin:-margin, margin:-margin, margin:-margin]
+    return inner.repeat(2, 0).repeat(2, 1).repeat(2, 2)[tuple(slice(n) for n in occupied.shape)]
+
+
+def find_outside(occupied, seal, hollow=None):
     """Free voxels that belong to the outside.
 
     Growing the surface plugs the holes, which separates the outside from the cavities. Both then take back the free
     voxels at the same pace: narrow gaps (lips, hair) can only be reached from the outside, so they stay open, whereas
     in a hole the two meet, and the new skin passes there.
     """
-    labels, _ = ndimage.label(~ndimage.binary_dilation(occupied, ball(seal)))
+    blocked = ndimage.binary_dilation(occupied, ball(seal))
+    if hollow is not None:
+        blocked |= ndimage.binary_dilation(hollow, iterations=5)
+    labels, _ = ndimage.label(~blocked)
+    del blocked
     side = np.where(labels == labels[0, 0, 0], 1, np.where(labels > 0, 2, 0)).astype(np.int8)
     del labels
+    if hollow is not None:
+        side[hollow] = 2
     side[occupied] = 3
-    steps = [n * sign for n in (side.shape[1] * side.shape[2], side.shape[2], 1) for sign in (1, -1)]
+    steps = steps_of(side.shape)
     free = side == 0
     fronts = {k: np.flatnonzero((side == k) & ndimage.binary_dilation(free)) for k in (1, 2)}
     del free
@@ -69,8 +148,9 @@ def find_outside(occupied, seal):
     return side == 1
 
 
-def rebuild(vertices, faces, resolution=512, seal=3, progress=lambda share: None) -> Trimesh:
-    """resolution: voxels along the longest side. seal: holes up to about twice this many voxels are closed."""
+def rebuild(vertices, faces, resolution=512, seal=3, opening=0.25, progress=lambda share: None) -> Trimesh:
+    """resolution: voxels along the longest side. seal: holes up to about twice this many voxels are closed.
+    opening: widest hole closed when it leads into a hollow body, as a share of the longest side. 0 = leave them."""
     low, extent = vertices.min(0), np.ptp(vertices, axis=0)
     voxel = extent.max() / resolution
     margin = seal + 4
@@ -85,7 +165,9 @@ def rebuild(vertices, faces, resolution=512, seal=3, progress=lambda share: None
     occupied = np.zeros(shape, bool)
     for points in (triangles.mean(1), *triangles.transpose(1, 0, 2)):
         occupied[tuple(np.round((points - origin) / voxel).astype(int).T)] = True
-    outside = find_outside(occupied, seal)
+    hollow = close_hollows(occupied, int(opening * resolution)) if opening else None
+    outside = find_outside(occupied, seal, hollow)
+    del hollow
     progress(0.3)
 
     gap = 0.9 * voxel

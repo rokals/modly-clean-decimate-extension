@@ -26,6 +26,7 @@ Modly > Models > *Install from GitHub*, with this repository's URL.
 | Target Triangles | 50000 to 100000 for a character, 5000 to 20000 for a prop. |
 | Rebuild Surface | Remakes one closed skin: no holes, no inner walls, no reversed faces. |
 | Hole Size | Raise it if holes remain. Too high, it fills real gaps. |
+| Close Hollow Bodies | AI characters often have no soles: the empty inside then takes a third of the triangles. Choose *No* for a house, a bottle or anything whose inside must stay. |
 | Remove Floating Bits (%) | Removes loose pieces smaller than this share of the model's size. |
 | Fix Face Direction | Only used when Rebuild Surface is off. |
 
