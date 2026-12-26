@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 import trimesh
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,3 +92,25 @@ def test_rebuild_closes_hollow_body():
     assert closed.is_watertight and closed.volume > 3.8
     assert closed.vertices[:, 2].min() < -0.85  # closed at the opening, not further in
     assert rebuild(points, faces, resolution=128, opening=0).volume < 1.5
+
+
+def test_rebuild_closes_open_boots():
+    """Boots without soles are closed near the ground. What stands around free air above stays as it is."""
+    from rebuild import rebuild
+
+    def boot(at):
+        outer = trimesh.creation.box((0.1, 0.1, 0.22), transform=trimesh.transformations.translation_matrix((at, 0.05, 0)))
+        inner = trimesh.creation.box((0.08, 0.1, 0.20), transform=trimesh.transformations.translation_matrix((at, 0.04, 0)))
+        return outer, inner
+
+    pieces = []
+    for at in (-0.12, 0.12):
+        for shape in boot(at):
+            shape.update_faces(shape.face_normals[:, 1] > -0.9)  # no floor
+            pieces.append(shape)
+        pieces.append(trimesh.creation.box((0.09, 0.9, 0.15), transform=trimesh.transformations.translation_matrix((at, 0.55, 0))))
+    legs = trimesh.util.concatenate(pieces)
+    out = rebuild(np.asarray(legs.vertices), np.asarray(legs.faces), resolution=256)
+    full = 2 * (0.1 * 0.1 * 0.22 + 0.09 * 0.9 * 0.15)
+    assert out.is_watertight and out.volume == pytest.approx(full, rel=0.12)
+    assert out.vertices[np.abs(out.vertices[:, 0]) < 0.05].size == 0  # nothing between the feet

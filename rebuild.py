@@ -19,6 +19,7 @@ HIDDEN_VIEWS = 4  # out of 98 directions
 MAX_RINGS = 8
 PASSAGE = 2.5  # coarse voxels
 HOLLOW_DEPTH, HOLLOW_SIZE = 0.2, 0.01  # shares of the longest side and of the bounding box
+SOLE_HEIGHT, SOLE_GAP = 0.09, 0.012  # shares of the height
 PULL = 0.7  # the rest keeps thin sheets (hair, cloth) thick enough for their two sides not to cross
 
 
@@ -118,6 +119,30 @@ def close_hollows(occupied, limit):
         radius *= 2
     inner = hollow[margin:-margin, margin:-margin, margin:-margin]
     return inner.repeat(2, 0).repeat(2, 1).repeat(2, 2)[tuple(slice(n) for n in occupied.shape)]
+
+
+def open_soles(occupied):
+    """Inside of the feet that are open underneath: free voxels surrounded by walls, layer by layer, near the ground.
+
+    A boot is too shallow for find_hollow, and seen from too many sides for hidden_air. Y is up.
+    """
+    layers = np.flatnonzero(occupied.any(axis=(0, 2)))
+    height = layers[-1] - layers[0] + 1
+    gap, result = max(1, round(SOLE_GAP * height)), np.zeros(occupied.shape, bool)
+    for layer in range(layers[0], layers[0] + round(SOLE_HEIGHT * height)):
+        walls = np.pad(occupied[:, layer], gap + 1)
+        # The edge of a sole is wavy: gaps of twice this size do not open it.
+        wide = ndimage.distance_transform_edt(~walls) <= gap
+        full = ndimage.binary_fill_holes(wide)
+        core = full & ~wide
+        if not core.any():
+            continue
+        inside = (ndimage.distance_transform_edt(full) > gap) & ~walls
+        labels, _ = ndimage.label(inside)
+        kept = np.unique(labels[core])
+        inside = np.isin(labels, kept[kept > 0])
+        result[:, layer] = inside[gap + 1:-gap - 1, gap + 1:-gap - 1]
+    return result
 
 
 def find_outside(occupied, seal, hollow=None):
@@ -242,7 +267,7 @@ def rebuild(vertices, faces, resolution=512, seal=4, opening=0.25, progress=lamb
     occupied = np.zeros(shape, bool)
     for points in (triangles.mean(1), *triangles.transpose(1, 0, 2)):
         occupied[tuple(np.round((points - origin) / voxel).astype(int).T)] = True
-    hollow = close_hollows(occupied, int(opening * resolution)) if opening else None
+    hollow = close_hollows(occupied, int(opening * resolution)) | open_soles(occupied) if opening else None
     outside = find_outside(occupied, seal, hollow)
     del hollow
     if opening:
